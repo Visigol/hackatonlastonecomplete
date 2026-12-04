@@ -7313,7 +7313,7 @@ Awaiting your instructions... (I will now upload the PDF).`;
           let fixed = cand
             .replace(/,\s*([}\]])/g, '$1')
             .replace(/\}\s*\{/g, '},{')
-            .replace(/[\u0000-\u001F]+/g, ' ');
+            .replace(/[\x01-\x1F]+/g, ' ');
           try {
             const parsed2 = JSON.parse(fixed);
             const list2 = unwrap(parsed2);
@@ -9809,6 +9809,202 @@ GROUP SELECTION LOGIC:
         const prompt = `You are a food-delivery catalog compliance reviewer for market ${market}.
 A keyword scanner flagged these menu/product text snippets because they contain a substring from a prohibited/vulgar word list.
 For EACH item, decide whether the matched word in its full food/retail context is:
+- "SAFE_FOOD_TERM": A harmless culinary term, ingredient, brand, or substring false positive (e.g. "cocktail", "assorted", "shiitake", "cumin", "nigiri", "puttanesca", "piccata", "spicy", "titbits", "penne", "sex on the beach" cocktail, "hellmann's", normal dish word containing a short taboo substring).
+- "REAL_VIOLATION": Genuine profanity, slur, explicit vulgarity, hate speech, illegal drug reference, or actually prohibited content.
+SAFETY RULE: When in doubt or ambiguous, ALWAYS return "REAL_VIOLATION". Never dismiss a genuine violation.
+Keep "reason" concise (under 12 words). NEVER use double quotes inside text values (use single quotes '...' instead).
+Return ONLY valid minified JSON (no markdown, no explanation):
+{"verdicts":[{"idx":0,"status":"SAFE_FOOD_TERM|REAL_VIOLATION","reason":"..."}]}
+
+Matches:
+${JSON.stringify(chunk)}`;
+
+        try {
+          const res = await window.IrisAI.prompt({
+            task: `SPIDER_FP_FILTER_${mode.toUpperCase()}_${Math.floor(start / CHUNK_SIZE) + 1}`,
+            prompt: prompt,
+            timeoutMs: start === 0 ? 90000 : 75000,
+            skipMeasure: true
+          });
+          if (window._spiderAiSeq[mode] !== runSeq) return;
+
+          const parsedSp = window.IrisAI.parseJsonList(res && res.value, 'verdicts', ['idx', 'status', 'reason']);
+          const verdicts = parsedSp.items;
+
+          verdicts.forEach(v => {
+            if (!v || typeof v.idx !== 'number') return;
+            const card = document.getElementById(cardPrefix + v.idx);
+            if (!card) return;
+            const prevBanner = card.querySelector('.iris-spider-ai-verdict');
+            if (prevBanner) prevBanner.remove();
+
+            const isSafe = v.status === 'SAFE_FOOD_TERM';
+            if (isSafe) {
+              safeCount++;
+              card.classList.remove('border-red-200');
+              card.classList.add('border-emerald-300', 'bg-emerald-50/30');
+            } else {
+              realCount++;
+            }
+
+            const banner = document.createElement('div');
+            banner.className = isSafe
+              ? 'iris-spider-ai-verdict flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200'
+              : 'iris-spider-ai-verdict flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200';
+            const label = isSafe
+              ? `✨ ${modelLabel} · Likely Safe Food Term`
+              : `✨ ${modelLabel} · Confirmed Violation`;
+            const reasonTxt = v.reason ? ` — ${String(v.reason).trim()}` : '';
+            banner.textContent = label + reasonTxt + (isSafe ? ' (non-destructive hint; review before leaving unchanged)' : '');
+            card.insertBefore(banner, card.children[1] || null);
+          });
+        } catch (e) {
+          console.warn(`[IRIS AI] ${modelLabel} spider filter batch skipped:`, e);
+        }
+      }
+
+      if (window._spiderAiSeq[mode] !== runSeq) return;
+      if (countBadge) {
+        countBadge.textContent = `${baseBadgeText} · ✨ ${modelLabel}: ${safeCount} likely false positive(s), ${realCount} confirmed`;
+      }
+      window.IrisAI.log(
+        aiInfo.tier === 'gemma4' ? 'gemma4' : 'nano',
+        `Vulgar Word Spider (${mode}) AI review complete -> ${safeCount} likely safe food term(s), ${realCount} confirmed violation(s).`
+      );
+    }
+
+    function closeWorkspaceSpiderModal() {
+      if (window._spiderAiSeq) window._spiderAiSeq.workspace++;
+      const modal = document.getElementById('workspace-spider-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function updateWorkspaceSpiderCellValue(matchIndex, newValue) {
+      const match = window._workspaceSpiderMatches[matchIndex];
+      if (!match) return;
+      match.cellVal = newValue;
+    }
+
+    function saveWorkspaceSpiderChanges() {
+      if (!window._workspaceSpiderMatches || window._workspaceSpiderMatches.length === 0) {
+        closeWorkspaceSpiderModal();
+        return;
+      }
+
+      const saveBtn = document.getElementById('btnSaveWorkspaceSpider');
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `<span>⏳</span> Saving to Spreadsheet...`;
+      }
+
+      const fixes = window._workspaceSpiderMatches.map(m => ({
+        table: m.table,
+        rowNum: m.rowNum,
+        colNum: m.colNum,
+        newVal: m.cellVal
+      }));
+
+      google.script.run
+        .withSuccessHandler((count) => {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = `<span>💾 Save Changes to Workspace</span>`;
+          }
+          closeWorkspaceSpiderModal();
+          loadData();
+          alert(`✅ Word Spider: ${count} cell(s) saved directly to your Google Spreadsheet buffer!`);
+        })
+        .withFailureHandler((err) => {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = `<span>💾 Save Changes to Workspace</span>`;
+          }
+          alert("❌ Error saving spider fixes: " + err.message);
+        })
+        .batchApplySpiderFixes(fixes);
+    }
+
+    // ==========================================
+    // 📦 PIM STORES GLOBAL WORKSPACE BRIDGE
+    // ==========================================
+    window.openPimStoresWorkspace = function () {
+      const workspace = document.getElementById('pim-store-workspace');
+      if (workspace) {
+        workspace.classList.remove('hidden');
+        if (typeof initPimStoreConfig === 'function') initPimStoreConfig();
+        if (typeof loadPimWorkspaceData === 'function') loadPimWorkspaceData();
+      } else {
+        alert("PIM Stores module is loading. Please try again in a moment.");
+      }
+    };
+
+    window.closePimStoresWorkspace = function () {
+      const workspace = document.getElementById('pim-store-workspace');
+      if (workspace) workspace.classList.add('hidden');
+    };
+  </script>
+
+
+
+  <div id="sidebar-backdrop" onclick="toggleSidebar()" class="fixed inset-0 z-30 hidden transition-opacity"></div>
+
+  <!-- CASE WORKSPACE PANEL (redesign v3: one step at a time instead of stacked accordions) -->
+  <div id="sidebar" class="iris-case fixed inset-y-0 right-0 z-40 transform transition-transform duration-300 ease-in-out translate-x-full flex flex-col" role="dialog" aria-label="Case workspace">
+    <div class="iris-case-head">
+      <div class="iris-case-title">
+        <div>
+          <h2>Case workspace</h2>
+          <p>Import menu data, check quality and deliver the files.</p>
+        </div>
+        <button type="button" onclick="toggleSidebar()" class="iris-icon-btn" aria-label="Close" title="Close (Esc)"><svg class="ic" aria-hidden="true"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="iris-case-tabs" role="tablist">
+        <button type="button" class="iris-case-tab active" data-step="acc-ingest" onclick="irisShowCaseStep('acc-ingest')"><span class="step">1</span>Import</button>
+        <button type="button" class="iris-case-tab" data-step="acc-qa" onclick="irisShowCaseStep('acc-qa')"><span class="step">2</span>Quality <span id="sidebar-qa-badge" class="hidden px-1.5 rounded-full bg-red-600 text-white text-[10px] font-bold">0</span></button>
+        <button type="button" class="iris-case-tab" data-step="acc-spider" onclick="irisShowCaseStep('acc-spider')"><span class="step">3</span>Word spider</button>
+        <button type="button" class="iris-case-tab" data-step="acc-export" onclick="irisShowCaseStep('acc-export')"><span class="step">4</span>Export</button>
+      </div>
+    </div>
+
+    <div class="iris-case-body">
+      <!-- STEP 1: CASE INGESTION & DATA PASTE -->
+      <section id="acc-ingest" class="iris-case-step">
+        <div class="iris-grid2">
+          <div class="iris-field">
+            <label class="iris-label" for="caseIdInput"><span>Case ID <span class="req">*</span></span></label>
+            <input type="text" id="caseIdInput" class="iris-input" placeholder="Enter Case ID">
+          </div>
+          <div class="iris-field">
+            <label class="iris-label" for="providerIdInput"><span>Provider ID <span class="req">*</span></span></label>
+            <input type="text" id="providerIdInput" class="iris-input" placeholder="Enter Provider ID">
+          </div>
+        </div>
+        <div class="iris-field">
+          <label class="iris-label" for="importMarket">Country / market</label>
+          <select id="importMarket" class="iris-input">
+            <option value="PT">🇵🇹 PT (Portugal)</option>
+            <option value="PL">🇵🇱 PL (Poland)</option>
+            <option value="RO">🇷🇴 RO (Romania)</option>
+            <option value="CZ">🇨🇿 CZ (Czechia)</option>
+            <option value="SK">🇸🇰 SK (Slovakia)</option>
+            <option value="BG">🇧🇬 BG (Bulgaria)</option>
+            <option value="UA">🇺🇦 UA (Ukraine)</option>
+            <option value="LT">🇱🇹 LT (Lithuania)</option>
+            <option value="LV">🇱🇻 LV (Latvia)</option>
+            <option value="EE">🇪🇪 EE (Estonia)</option>
+            <option value="CY">🇨🇾 CY (Cyprus)</option>
+            <option value="CY-EN">🇨🇾 CY-EN (Cyprus - English)</option>
+            <option value="ES">🇪🇸 ES (Spain)</option>
+            <option value="AZ">🇦🇿 AZ (Azerbaijan)</option>
+            <option value="MT">🇲🇹 MT (Malta)</option>
+            <option value="GH">🇬🇭 GH (Ghana)</option>
+            <option value="KE">🇰🇪 KE (Kenya)</option>
+            <option value="EN">🇬🇧 EN (General)</option>
+          </select>
+        </div>
+        <div class="iris-field">
+          <label class="iris-label">Menu file</label>
+          <div class="iris-drop">
             <input type="file" id="fileUploader" accept=".csv, .xlsx, .xls, .jpg, .jpeg, .png, .json" onchange="handleUniversalFileUpload(event)">
             <svg class="ic" aria-hidden="true"><use href="#ic-file"/></svg>
             <span class="iris-drop-title" id="uploadStatusText">Process JSON, CSV, Excel, or Image</span>
