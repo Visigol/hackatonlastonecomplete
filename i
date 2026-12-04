@@ -6370,18 +6370,22 @@ Awaiting your instructions... (I will now upload the PDF).`;
           }
         }
 
+        // Track running description so multiple description fixes on the same item compose cleanly without overwriting each other
+        let curDesc = desc;
+
         // RO, PL, AZ, LV, LT, EE, CY & MT: Description must be in sentence casing
-        if (rules.requireDescSentenceCase && desc) {
-          const leadMatch = desc.match(/^([\s"'«„(\[]*)(\p{Ll})/u);
+        if (rules.requireDescSentenceCase && curDesc) {
+          const leadMatch = curDesc.match(/^([\s"'«„(\[]*)(\p{Ll})/u);
           if (leadMatch) {
-            const fixedSentenceDesc = leadMatch[1] + leadMatch[2].toUpperCase() + desc.slice(leadMatch[0].length);
-            if (fixedSentenceDesc !== desc) {
+            const fixedSentenceDesc = leadMatch[1] + leadMatch[2].toUpperCase() + curDesc.slice(leadMatch[0].length);
+            if (fixedSentenceDesc !== curDesc) {
+              curDesc = fixedSentenceDesc;
               out.push({
                 engine: 'rule', severity: 'medium', type: `${market} Description Casing`,
                 uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
-                item: name, beforeVal: desc, afterVal: fixedSentenceDesc,
+                item: name, beforeVal: desc, afterVal: curDesc,
                 msg: `Descriptions in ${market} must start with a capital letter (sentence casing).`,
-                fix: 'edit_cell', newVal: fixedSentenceDesc
+                fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
               });
             }
           }
@@ -6400,14 +6404,14 @@ Awaiting your instructions... (I will now upload the PDF).`;
               fix: 'edit_cell', newVal: fixedName
             });
           }
-          if (spacedUaRx.test(desc)) {
-            const fixedDesc = desc.replace(spacedUaRx, '$1$2');
+          if (spacedUaRx.test(curDesc)) {
+            curDesc = curDesc.replace(spacedUaRx, '$1$2');
             out.push({
               engine: 'rule', severity: 'medium', type: 'UA Unit Spacing',
               uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
-              item: name, beforeVal: desc, afterVal: fixedDesc,
+              item: name, beforeVal: desc, afterVal: curDesc,
               msg: `Remove space between number and Ukrainian unit in description.`,
-              fix: 'edit_cell', newVal: fixedDesc
+              fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
             });
           }
         }
@@ -6415,15 +6419,15 @@ Awaiting your instructions... (I will now upload the PDF).`;
         // UA, PL & EE: Photo Disclaimer check when ai_photo or stock_photo tag is present
         if (rules.photoDisclaimerTags && rules.photoDisclaimerText) {
           const hasPhotoTag = rules.photoDisclaimerTags.some(t => tagsArr.includes(t));
-          if (hasPhotoTag && !desc.includes(rules.photoDisclaimerText)) {
-            const fixedDesc = desc ? `${desc.replace(/\s+$/, '')} ${rules.photoDisclaimerText}` : rules.photoDisclaimerText;
+          if (hasPhotoTag && !curDesc.includes(rules.photoDisclaimerText)) {
+            curDesc = curDesc ? `${curDesc.replace(/\s+$/, '')} ${rules.photoDisclaimerText}` : rules.photoDisclaimerText;
             out.push({
               engine: 'rule', severity: 'high', type: 'Photo Disclaimer',
               uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
               item: name,
-              beforeVal: desc || '(empty)', afterVal: fixedDesc,
+              beforeVal: desc || '(empty)', afterVal: curDesc,
               msg: `Items with "ai_photo" or "stock_photo" must include the exact phrase "${rules.photoDisclaimerText}".`,
-              fix: 'edit_cell', newVal: fixedDesc
+              fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
             });
           }
         }
@@ -6432,19 +6436,19 @@ Awaiting your instructions... (I will now upload the PDF).`;
         if (rules.depositInPriceAndNoteFromSource2 && tagsArr.includes('bottle_deposit')) {
           const plDepAmt = detectPlDepositAmount(`${name} ${desc} ${tagsLow}`);
           const requiredNote = `Cena zawiera kaucję w wysokości ${plDepAmt.toFixed(2)} zł.`;
-          if (!desc.includes(requiredNote)) {
-            const allergenSplit = desc.split(/(Alergeny\s*:)/i);
+          if (!curDesc.includes(requiredNote)) {
+            const allergenSplit = curDesc.split(/(Alergeny\s*:)/i);
             let bodyPart = allergenSplit[0].trim();
             const allergenPart = allergenSplit.length > 1 ? allergenSplit.slice(1).join('').trim() : '';
             if (bodyPart && !bodyPart.endsWith('.')) bodyPart += '.';
-            const fixedDepDesc = [bodyPart, requiredNote, allergenPart].filter(Boolean).join(' ');
+            curDesc = [bodyPart, requiredNote, allergenPart].filter(Boolean).join(' ');
             out.push({
               engine: 'rule', severity: 'high', type: 'PL Bottle Deposit Note',
               uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
               item: name,
-              beforeVal: desc || '(empty)', afterVal: fixedDepDesc,
+              beforeVal: desc || '(empty)', afterVal: curDesc,
               msg: `Items with a bottle deposit in Poland must end with "${requiredNote}" before any allergens note.`,
-              fix: 'edit_cell', newVal: fixedDepDesc
+              fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
             });
           }
         }
@@ -6461,48 +6465,48 @@ Awaiting your instructions... (I will now upload the PDF).`;
         }
 
         // SK: Descriptions must not contain manual text about bottle deposits
-        if (rules.forbidManualDepositNotes && desc) {
+        if (rules.forbidManualDepositNotes && curDesc) {
           const depositNoteRx = /(?:[+(]?\s*(?:vrátny\s+obal|zálohovan[ýéá]\s+obal|záloha(?:\s+za\s+obal|\s+za\s+fľašu|\s+za\s+plechovku)?)\s*[:\-]?\s*(?:0[.,]15\s*€?)?\s*\)?\.?)/gi;
-          if (depositNoteRx.test(desc)) {
-            const cleanedDesc = desc.replace(depositNoteRx, '').replace(/\s{2,}/g, ' ').trim();
+          if (depositNoteRx.test(curDesc)) {
+            curDesc = curDesc.replace(depositNoteRx, '').replace(/\s{2,}/g, ' ').trim();
             out.push({
               engine: 'rule', severity: 'high', type: 'Manual Deposit Note',
               uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
-              item: name, beforeVal: desc, afterVal: cleanedDesc || '(empty)',
+              item: name, beforeVal: desc, afterVal: curDesc || '(empty)',
               msg: `Descriptions must NOT contain manual text about bottle deposits (use the "bottle_deposit" tag instead).`,
-              fix: 'edit_cell', newVal: cleanedDesc
+              fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
             });
           }
         }
 
         // BG & SK: Allergens must be at the very end of description
-        if (rules.requireAllergensAtEnd && desc) {
-          const allergenIdx = desc.search(/(?:Alergény|Алергени|Allergens)\s*:/i);
+        if (rules.requireAllergensAtEnd && curDesc) {
+          const allergenIdx = curDesc.search(/(?:Alergény|Алергени|Allergens)\s*:/i);
           if (allergenIdx > -1) {
-            const afterAllergens = desc.slice(allergenIdx);
+            const afterAllergens = curDesc.slice(allergenIdx);
             const linesAfter = afterAllergens.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
             if (linesAfter.length > 1) {
               const allergenLine = linesAfter[0];
-              const bodyWithoutAllergen = (desc.slice(0, allergenIdx) + '\n' + linesAfter.slice(1).join('\n')).trim();
-              const reorderedDesc = `${bodyWithoutAllergen.replace(/\.?$/, '.')} ${allergenLine}`;
+              const bodyWithoutAllergen = (curDesc.slice(0, allergenIdx) + '\n' + linesAfter.slice(1).join('\n')).trim();
+              curDesc = `${bodyWithoutAllergen.replace(/\.?$/, '.')} ${allergenLine}`;
               out.push({
                 engine: 'rule', severity: 'medium', type: 'Allergens Placement',
                 uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
                 item: name,
-                beforeVal: desc, afterVal: reorderedDesc,
+                beforeVal: desc, afterVal: curDesc,
                 msg: `Allergens must be placed at the very end of the description.`,
-                fix: 'edit_cell', newVal: reorderedDesc
+                fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
               });
             }
           }
         }
 
         // PT, BG, SK, RO, PL, GH, CZ, AZ, LV, LT, EE, CY, KE & MT: Description trailing dot & weight format before Allergens
-        if (rules.requireTrailingDot && desc) {
-          const allergenSplit = desc.split(/(Al[ée]rgenos\s*:|Алергени\s*:|Alergény\s*:|Alergeni\s*:|Alergeny\s*:|Allergens\s*:|Allergenlər\s*:|Alergēni\s*:|Alergenai\s*:|Allergeenid\s*:|Αλλεργιογόνα\s*:)/i);
+        if (rules.requireTrailingDot && curDesc) {
+          const allergenSplit = curDesc.split(/(Al[ée]rgenos\s*:|Алергени\s*:|Alergény\s*:|Alergeni\s*:|Alergeny\s*:|Allergens\s*:|Allergenlər\s*:|Alergēni\s*:|Alergenai\s*:|Allergeenid\s*:|Αλλεργιογόνα\s*:)/i);
           let mainDesc = allergenSplit[0].trim();
           const allergenTail = allergenSplit.length > 1 ? allergenSplit.slice(1).join('').trim() : '';
-          let suggestedDesc = desc;
+          let suggestedDesc = curDesc;
 
           if (rules.weightFormat === 'cz_parens_space_dot') {
             const badWeightMatch = mainDesc.match(/(?:^|\s|\()(\d+(?:[.,]\d+)?)\s*(g|gr|kg|ml|cl|l|ks\.?)\)?\.?$/i);
@@ -6540,19 +6544,20 @@ Awaiting your instructions... (I will now upload the PDF).`;
               mainDesc = `${mainDesc}.`;
               suggestedDesc = allergenTail ? `${mainDesc} ${allergenTail}` : mainDesc;
             }
-          } else if (!desc.endsWith('.')) {
-            suggestedDesc = `${desc}.`;
+          } else if (!curDesc.endsWith('.')) {
+            suggestedDesc = `${curDesc}.`;
           }
 
           const normSpace = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-          if (normSpace(suggestedDesc) !== normSpace(desc)) {
+          if (normSpace(suggestedDesc) !== normSpace(curDesc)) {
+            curDesc = suggestedDesc;
             out.push({
               engine: 'rule', severity: 'medium', type: `${market} Description Punctuation`,
               uuid: p.product_uuid, sheet: 'Product_List', fieldKey: 'description_market',
               item: name,
-              beforeVal: desc, afterVal: suggestedDesc,
+              beforeVal: desc, afterVal: curDesc,
               msg: `Every description block must end with a dot (.) with weights in parentheses before any allergens note.`,
-              fix: 'edit_cell', newVal: suggestedDesc
+              fix: 'edit_cell', newVal: curDesc, _chainedEdit: true
             });
           }
         }
@@ -7242,10 +7247,134 @@ Awaiting your instructions... (I will now upload the PDF).`;
         return null;
       }
 
+      // Resilient 3-layer JSON array parser for fast native Gemma 4 output:
+      // Handles markdown fences, trailing/missing commas, truncated tails, AND unescaped double quotes inside "reason"/"suggested".
+      function parseJsonList(raw, arrayKey, knownKeys) {
+        const cleaned = String(raw || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+        if (!cleaned) return { items: [], repaired: false };
+
+        const extractCandidate = (txt) => {
+          const objStart = txt.indexOf('{');
+          const arrStart = txt.indexOf('[');
+          if (objStart === -1 && arrStart === -1) return '';
+          if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
+            const arrEnd = txt.lastIndexOf(']');
+            return arrEnd > arrStart ? txt.slice(arrStart, arrEnd + 1) : txt.slice(arrStart);
+          }
+          const objEnd = txt.lastIndexOf('}');
+          return objEnd > objStart ? txt.slice(objStart, objEnd + 1) : txt.slice(objStart);
+        };
+
+        const unwrap = (val) => {
+          if (Array.isArray(val)) return val;
+          if (val && typeof val === 'object') {
+            if (arrayKey && Array.isArray(val[arrayKey])) return val[arrayKey];
+            const firstArr = Object.values(val).find(v => Array.isArray(v));
+            if (firstArr) return firstArr;
+          }
+          return null;
+        };
+
+        const cand = extractCandidate(cleaned);
+        if (!cand) return { items: [], repaired: false };
+
+        // Layer 1: Direct strict JSON.parse
+        try {
+          const parsed = JSON.parse(cand);
+          const list = unwrap(parsed);
+          if (list) return { items: list, repaired: false };
+        } catch (e1) {}
+
+        // Layer 2: Lightweight structural repair (trailing commas, missing object commas, truncated tail)
+        try {
+          let fixed = cand
+            .replace(/,\s*([}\]])/g, '$1')
+            .replace(/\}\s*\{/g, '},{')
+            .replace(/[\u0000-\u001F]+/g, ' ');
+          try {
+            const parsed2 = JSON.parse(fixed);
+            const list2 = unwrap(parsed2);
+            if (list2) return { items: list2, repaired: true };
+          } catch (e2a) {
+            // Try closing a truncated array/object cleanly at the last complete '}'
+            const lastBrace = fixed.lastIndexOf('}');
+            if (lastBrace > 0) {
+              let trunc = fixed.slice(0, lastBrace + 1).replace(/,\s*$/, '');
+              const openSq = (trunc.match(/\[/g) || []).length - (trunc.match(/\]/g) || []).length;
+              const openCu = (trunc.match(/\{/g) || []).length - (trunc.match(/\}/g) || []).length;
+              if (openSq > 0) trunc += ']'.repeat(openSq);
+              if (openCu > 0) trunc += '}'.repeat(openCu);
+              const parsed2b = JSON.parse(trunc);
+              const list2b = unwrap(parsed2b);
+              if (list2b) return { items: list2b, repaired: true };
+            }
+          }
+        } catch (e2) {}
+
+        // Layer 3: Per-object field-boundary recovery (survives unescaped double quotes inside "reason" / "suggested")
+        const keys = (Array.isArray(knownKeys) && knownKeys.length)
+          ? knownKeys
+          : ['id', 'idx', 'kind', 'field', 'status', 'suggested', 'reason', 'confidence'];
+        const keyPattern = new RegExp('"(?:' + keys.join('|') + ')"\\s*:', 'g');
+        const recovered = [];
+
+        // Split candidate into individual item blocks starting at '{"id":' or '{"idx":'
+        const itemAnchorRe = /\{\s*"(?:id|idx)"\s*:/g;
+        const starts = [];
+        let am;
+        while ((am = itemAnchorRe.exec(cand)) !== null) starts.push(am.index);
+
+        for (let si = 0; si < starts.length; si++) {
+          const segStart = starts[si];
+          const segEnd = si + 1 < starts.length ? starts[si + 1] : cand.length;
+          let chunk = cand.slice(segStart, segEnd).trim();
+          const closeIdx = chunk.indexOf('}');
+          if (closeIdx > 0) chunk = chunk.slice(0, closeIdx + 1);
+
+          // Try plain JSON.parse on this single object first
+          try {
+            const single = JSON.parse(chunk.replace(/,\s*\}/g, '}'));
+            if (single && typeof single === 'object') { recovered.push(single); continue; }
+          } catch (es) {}
+
+          // Key-boundary extraction: immune to unescaped quotes inside string values
+          const inner = chunk.replace(/^\{/, '').replace(/\}\s*$/, '');
+          const hits = [];
+          let km;
+          keyPattern.lastIndex = 0;
+          while ((km = keyPattern.exec(inner)) !== null) {
+            const kName = km[0].slice(1, km[0].indexOf('"', 1));
+            hits.push({ key: kName, valStart: km.index + km[0].length, matchStart: km.index });
+          }
+          if (!hits.length) continue;
+
+          const obj = {};
+          for (let hi = 0; hi < hits.length; hi++) {
+            const h = hits[hi];
+            const rawEnd = hi + 1 < hits.length ? hits[hi + 1].matchStart : inner.length;
+            let rawVal = inner.slice(h.valStart, rawEnd).trim().replace(/,\s*$/, '').trim();
+            if (!rawVal) continue;
+            if (rawVal.startsWith('"')) {
+              const stripped = rawVal.endsWith('"') ? rawVal.slice(1, -1) : rawVal.slice(1);
+              obj[h.key] = stripped.replace(/\\"/g, '"').replace(/\\n/g, ' ').trim();
+            } else if (/^-?\d+(?:\.\d+)?$/.test(rawVal)) {
+              obj[h.key] = Number(rawVal);
+            } else if (rawVal === 'true' || rawVal === 'false') {
+              obj[h.key] = (rawVal === 'true');
+            } else if (rawVal !== 'null') {
+              obj[h.key] = rawVal;
+            }
+          }
+          if (obj.id !== undefined || obj.idx !== undefined) recovered.push(obj);
+        }
+
+        return { items: recovered, repaired: recovered.length > 0 };
+      }
+
       function getStatus() { return cachedInfo; }
       function reset() { cachedInfo = null; }
 
-      return { detect, prompt, measureTokens, getStatus, reset, log };
+      return { detect, prompt, measureTokens, parseJsonList, getStatus, reset, log };
     })();
 
     // Non-blocking startup probe so DevTools Console shows active AI engine immediately on load
@@ -7402,7 +7531,7 @@ Valid menu categories: ${JSON.stringify(allCategories)}
 8. "foreign_ui_or_translation": Untranslated scraper UI text leaking into local menu (e.g., "Vyberte variantu", "Choose 1") or Latin drink brand written in Cyrillic for UA/BG (field="name_market").
 ${market === 'PT' && hasPkgGroup ? '9. Flag main dishes/desserts/sides (NOT drinks/sauces) missing "Embalagem de Utilização Única" in "ogs" (kind="missing_choice_og", field="option_groups", suggested="Embalagem de Utilização Única").' : ''}
 
-Return ONLY minified JSON (no markdown, no explanation, use {"issues":[]} if no defects):
+Return ONLY valid minified JSON (no markdown, no explanation, use {"issues":[]} if no defects). Return at most 10 highest-confidence issues. NEVER use double quotes inside text values (use single quotes '...' instead):
 {"issues":[{"id":"exact_product_id","kind":"one_of_the_8_kinds","field":"name_market|category|price|description_market|option_groups|tags","suggested":"...","reason":"...","confidence":0.9}]}
 
 Products:
@@ -7451,12 +7580,12 @@ ${JSON.stringify(catalogSlice)}`;
             const activeModel = (res && res.modelName) || modelLabel;
             if (activeModel !== modelLabel) IrisSwarmMesh.setHealerModel(activeModel, aiInfo.channel);
 
-            const cleaned = String((res && res.value) || '').replace(/```json/gi, '').replace(/```/g, '').trim();
-            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-            if (!jsonMatch) continue;
-            const parsed = JSON.parse(jsonMatch[0]);
+            const parsedRes = window.IrisAI.parseJsonList(res && res.value, 'issues', ['id', 'kind', 'field', 'suggested', 'reason', 'confidence']);
+            if (parsedRes.repaired) {
+              window.IrisAI.log('info', `Batch ${processedBatches}: auto-repaired minor JSON formatting and recovered ${parsedRes.items.length} finding(s).`);
+            }
             const batchCards = [];
-            (parsed && Array.isArray(parsed.issues) ? parsed.issues : []).forEach(f => {
+            parsedRes.items.forEach(f => {
               if (!f || !ALLOWED_CATALOG_KINDS.has(f.kind)) return;
               const minConf = f.kind === 'missing_sibling_og' ? 0.82 : 0.78;
               if (f.confidence != null && Number(f.confidence) < minConf) return;
@@ -7581,7 +7710,7 @@ ${JSON.stringify(catalogSlice)}`;
 2. "option_constraint_logic" (confidence >= 0.80, field="min"): Impossible constraint where min > optCount, or (max > 0 && min > max), or (min > 0 && optCount === 0). Put recommended fix in "suggested".
 3. "title_constraint_mismatch" (confidence >= 0.80, field="min" or "max_total"): Group title contradicts its numeric limits (e.g. title says "Optional" / "Opcional" / "Volitelné" yet min > 0, OR title says "Choose up to 3" / "Escolha até 3" yet max === 1 or type === "single"). Put recommended value in "suggested".
 
-Return ONLY minified JSON (no markdown, no explanation, use {"issues":[]} if none):
+Return ONLY valid minified JSON (no markdown, no explanation, use {"issues":[]} if none). NEVER use double quotes inside text values (use single quotes '...' instead):
 {"issues":[{"id":"exact_group_id","kind":"duplicate_option_group|option_constraint_logic|title_constraint_mismatch","field":"group_name_market|min|max_total|type","suggested":"...","reason":"...","confidence":0.9}]}
 
 OptionGroups:
@@ -7604,12 +7733,12 @@ ${JSON.stringify(slice)}`;
                 skipMeasure: true
               });
               const activeModel = (res && res.modelName) || modelLabel;
-              const cleaned = String((res && res.value) || '').replace(/```json/gi, '').replace(/```/g, '').trim();
-              const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-              if (!jsonMatch) continue;
-              const parsed = JSON.parse(jsonMatch[0]);
+              const parsedOg = window.IrisAI.parseJsonList(res && res.value, 'issues', ['id', 'kind', 'field', 'suggested', 'reason', 'confidence']);
+              if (parsedOg.repaired) {
+                window.IrisAI.log('info', `Option-Group slice ${ogIdx + 1}: auto-repaired minor JSON formatting and recovered ${parsedOg.items.length} finding(s).`);
+              }
               const ogCards = [];
-              (parsed && Array.isArray(parsed.issues) ? parsed.issues : []).forEach(f => {
+              parsedOg.items.forEach(f => {
                 if (!f || !ALLOWED_OG_KINDS.has(f.kind)) return;
                 const minConf = f.kind === 'duplicate_option_group' ? 0.85 : 0.80;
                 if (f.confidence != null && Number(f.confidence) < minConf) return;
@@ -7826,7 +7955,7 @@ ${JSON.stringify(slice)}`;
               const legacyIssues = enrichLegacyServerIssues(data.issues || [], liveSpreadsheetData).filter(leg =>
                 !stage1Issues.some(s1 => s1.uuid && leg.uuid && s1.uuid === leg.uuid && s1.fieldKey === leg.fieldKey)
               );
-              let combinedIssues = [...stage1Issues, ...legacyIssues];
+              let combinedIssues = consolidateAuditIssues([...stage1Issues, ...legacyIssues]);
 
               // Render Stage 1 deterministic results immediately
               renderUnifiedAuditCards(combinedIssues, []);
@@ -7835,7 +7964,7 @@ ${JSON.stringify(slice)}`;
 
               // Run Stage 2 Local AI (Gemma 4 / Gemini Nano) semantic audit in background
               const nanoIssues = await runBatchedNanoSemanticAudit(liveSpreadsheetData, market, combinedIssues, (newBatchCards) => {
-                combinedIssues = combinedIssues.concat(newBatchCards);
+                combinedIssues = consolidateAuditIssues(combinedIssues.concat(newBatchCards));
                 renderUnifiedAuditCards(combinedIssues, []);
                 syncCellHintsFromIssues(combinedIssues);
               });
@@ -7913,11 +8042,134 @@ ${JSON.stringify(slice)}`;
       });
     }
 
+    // ✅ UNIVERSAL AUDIT CARD CONSOLIDATOR:
+    // Merges multiple suggestions targeting the exact same (sheet, uuid, fieldKey) into ONE ultimate card
+    // so applying fixes never overwrites or destroys an earlier correction on the same field.
+    function mergeNonOverlappingTextFixes(baseStr, valA, valB) {
+      const base = String(baseStr || '');
+      const a = String(valA || '');
+      const b = String(valB || '');
+      if (a === b) return a;
+      if (!base) return b || a;
+
+      const diffSpan = (src, dst) => {
+        let s = 0;
+        const minLen = Math.min(src.length, dst.length);
+        while (s < minLen && src[s] === dst[s]) s++;
+        let eSrc = src.length;
+        let eDst = dst.length;
+        while (eSrc > s && eDst > s && src[eSrc - 1] === dst[eDst - 1]) {
+          eSrc--;
+          eDst--;
+        }
+        return { start: s, end: eSrc, rep: dst.slice(s, eDst) };
+      };
+
+      const dA = diffSpan(base, a);
+      const dB = diffSpan(base, b);
+
+      // Non-overlapping edits (e.g. leading capitalization [0..1] + trailing dot [len..len])
+      if (dA.end <= dB.start) {
+        return base.slice(0, dA.start) + dA.rep + base.slice(dA.end, dB.start) + dB.rep + base.slice(dB.end);
+      }
+      if (dB.end <= dA.start) {
+        return base.slice(0, dB.start) + dB.rep + base.slice(dB.end, dA.start) + dA.rep + base.slice(dA.end);
+      }
+      // Fallback for overlapping edits: keep the later/more complete value
+      return b;
+    }
+
+    function consolidateAuditIssues(issues) {
+      if (!Array.isArray(issues) || issues.length <= 1) return Array.isArray(issues) ? issues.slice() : [];
+      const sevRank = { high: 3, medium: 2, low: 1 };
+      const out = [];
+      const clearDescKeys = new Set();
+
+      // Pre-scan clear_desc so we don't also keep casing/punctuation edits for a description being cleared
+      issues.forEach(iss => {
+        if (iss && iss.fix === 'clear_desc' && iss.uuid && iss.fieldKey) {
+          clearDescKeys.add(`${iss.sheet || 'Product_List'}|${iss.uuid}|${iss.fieldKey}`);
+        }
+      });
+
+      const slotMap = new Map(); // key -> index in out
+      const mergeMeta = (target, next) => {
+        // Combine unique badge titles
+        const existingTypes = String(target.type || '').split(' + ').map(s => s.trim()).filter(Boolean);
+        const nextTypes = String(next.type || '').split(' + ').map(s => s.trim()).filter(Boolean);
+        nextTypes.forEach(t => { if (!existingTypes.includes(t)) existingTypes.push(t); });
+        target.type = existingTypes.join(' + ');
+
+        // Combine unique explanations cleanly
+        const existingMsgs = String(target.msg || '').split(' · ').map(s => s.trim()).filter(Boolean);
+        const nextMsgs = String(next.msg || '').split(' · ').map(s => s.trim()).filter(Boolean);
+        nextMsgs.forEach(m => { if (!existingMsgs.includes(m)) existingMsgs.push(m); });
+        target.msg = existingMsgs.join(' · ');
+
+        // Escalate severity to highest
+        if ((sevRank[next.severity] || 0) > (sevRank[target.severity] || 0)) target.severity = next.severity;
+        if (next.engine === 'ai' && target.engine !== 'ai') {
+          target.engine = 'ai';
+          target.aiModel = next.aiModel || target.aiModel;
+          target.aiChannel = next.aiChannel || target.aiChannel;
+        }
+      };
+
+      issues.forEach(raw => {
+        if (!raw) return;
+        const iss = Object.assign({}, raw);
+        const cellKey = (iss.uuid && iss.fieldKey) ? `${iss.sheet || 'Product_List'}|${iss.uuid}|${iss.fieldKey}` : '';
+
+        // If clear_desc exists for this description cell, skip edit_cell fixes on the same cell
+        if (cellKey && iss.fix === 'edit_cell' && clearDescKeys.has(cellKey)) return;
+
+        // Only merge compatible executable fixes targeting the exact same cell
+        const isMergeable = cellKey && iss.type !== 'Vulgarity' && (iss.fix === 'edit_cell' || iss.fix === 'add_tag' || iss.fix === 'remove_tag');
+        if (!isMergeable) {
+          out.push(iss);
+          return;
+        }
+
+        const groupKey = `${cellKey}|${iss.fix}`;
+        if (!slotMap.has(groupKey)) {
+          slotMap.set(groupKey, out.length);
+          out.push(iss);
+          return;
+        }
+
+        const existing = out[slotMap.get(groupKey)];
+        if (iss.fix === 'edit_cell') {
+          const baseVal = (existing.beforeVal && existing.beforeVal !== '(empty)') ? existing.beforeVal : '';
+          const combinedVal = iss._chainedEdit
+            ? iss.newVal
+            : mergeNonOverlappingTextFixes(baseVal, existing.newVal, iss.newVal);
+          existing.newVal = combinedVal;
+          existing.afterVal = combinedVal || '(empty)';
+          if (iss._chainedEdit) existing._chainedEdit = true;
+          mergeMeta(existing, iss);
+        } else if (iss.fix === 'add_tag' || iss.fix === 'remove_tag') {
+          const tagList = [];
+          const pushTags = (str) => {
+            String(str || '').split(',').map(t => t.trim()).filter(Boolean).forEach(t => {
+              if (!tagList.some(x => x.toLowerCase() === t.toLowerCase())) tagList.push(t);
+            });
+          };
+          pushTags(existing.val);
+          pushTags(iss.val);
+          existing.val = tagList.join(', ');
+          existing.afterVal = (iss.fix === 'add_tag' ? 'Add: ' : 'Remove: ') + existing.val;
+          mergeMeta(existing, iss);
+        }
+      });
+
+      return out;
+    }
+
     // ✅ UNIFIED INTERACTIVE PANEL: Renders Stage 1 rules + Stage 2 Nano hints with diffs, Locate & Apply Fix
     function renderUnifiedAuditCards(allIssues, extraIssues) {
       const container = document.getElementById('qa-results');
       container.innerHTML = '';
-      const merged = [...(allIssues || []), ...(extraIssues || [])];
+      const merged = consolidateAuditIssues([...(allIssues || []), ...(extraIssues || [])]);
       if (!merged.length) {
         container.classList.add('hidden');
         return;
@@ -9257,8 +9509,8 @@ For EACH item, decide whether the matched word in its full food/retail context i
 - "SAFE_FOOD_TERM": A harmless culinary term, ingredient, brand, or substring false positive (e.g. "cocktail", "assorted", "shiitake", "cumin", "nigiri", "puttanesca", "piccata", "spicy", "titbits", "penne", "sex on the beach" cocktail, "hellmann's", normal dish word containing a short taboo substring).
 - "REAL_VIOLATION": Genuine profanity, slur, explicit vulgarity, hate speech, illegal drug reference, or actually prohibited content.
 SAFETY RULE: When in doubt or ambiguous, ALWAYS return "REAL_VIOLATION". Never dismiss a genuine violation.
-Keep "reason" concise (under 12 words).
-Return ONLY minified JSON (no markdown, no explanation):
+Keep "reason" concise (under 12 words). NEVER use double quotes inside text values (use single quotes '...' instead).
+Return ONLY valid minified JSON (no markdown, no explanation):
 {"verdicts":[{"idx":0,"status":"SAFE_FOOD_TERM|REAL_VIOLATION","reason":"..."}]}
 
 Matches:
@@ -9273,11 +9525,8 @@ ${JSON.stringify(chunk)}`;
           });
           if (window._spiderAiSeq[mode] !== runSeq) return;
 
-          const cleaned = String((res && res.value) || '').replace(/```json/gi, '').replace(/```/g, '').trim();
-          const jm = cleaned.match(/\{[\s\S]*\}/);
-          if (!jm) continue;
-          const parsed = JSON.parse(jm[0]);
-          const verdicts = (parsed && Array.isArray(parsed.verdicts)) ? parsed.verdicts : [];
+          const parsedSp = window.IrisAI.parseJsonList(res && res.value, 'verdicts', ['idx', 'status', 'reason']);
+          const verdicts = parsedSp.items;
 
           verdicts.forEach(v => {
             if (!v || typeof v.idx !== 'number') return;
